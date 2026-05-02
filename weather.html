@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Global Weather Forecast</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Inter Font -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8; /* Light blue background */
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+
+    <!-- Main Weather Container -->
+    <div class="w-full max-w-lg bg-white shadow-2xl rounded-xl p-6 md:p-8 transform transition duration-500 hover:scale-[1.01]">
+        <h1 class="text-3xl font-bold text-gray-800 mb-6 text-center">Global Weather Tracker</h1>
+        
+        <!-- Search Input -->
+        <div class="flex space-x-2 mb-8">
+            <input 
+                type="text" 
+                id="city-input" 
+                placeholder="Enter city name (e.g., Tokyo, Paris)" 
+                class="flex-grow p-3 border border-gray-300 rounded-lg focus:ring-4 focus:ring-blue-200 focus:border-blue-500 transition duration-150 shadow-sm"
+                onkeydown="if(event.key === 'Enter') document.getElementById('search-btn').click()"
+            >
+            <button 
+                id="search-btn" 
+                class="bg-blue-600 text-white p-3 rounded-lg font-semibold hover:bg-blue-700 transition duration-150 shadow-md flex items-center justify-center"
+            >
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-5 h-5">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
+                </svg>
+            </button>
+        </div>
+
+        <!-- Message Box for loading/errors -->
+        <div id="message-box" class="text-center p-4 bg-yellow-100 text-yellow-800 rounded-lg hidden mb-6">
+            Enter a city name and hit search to see the weather.
+        </div>
+
+        <!-- Weather Results Display -->
+        <div id="weather-results" class="hidden">
+            <!-- Location Card -->
+            <div class="bg-blue-50 p-5 rounded-xl mb-6 shadow-inner border border-blue-200">
+                <h2 id="location-name" class="text-4xl font-extrabold text-blue-800 mb-1"></h2>
+                <p id="local-time" class="text-sm text-gray-500"></p>
+            </div>
+
+            <!-- Temperature and Condition -->
+            <div class="flex items-center space-x-4 mb-6">
+                <img id="condition-icon" src="" alt="Weather Icon" class="w-16 h-16 object-cover bg-gray-100 rounded-full p-2 shadow-md">
+                <div>
+                    <p id="temperature" class="text-6xl font-light text-gray-900 leading-none">--</p>
+                    <p id="condition-text" class="text-lg text-gray-600 mt-1 capitalize"></p>
+                </div>
+            </div>
+
+            <!-- Details Grid -->
+            <div class="grid grid-cols-2 gap-4 text-sm text-gray-700">
+                <!-- Humidity -->
+                <div class="bg-gray-50 p-4 rounded-lg flex justify-between items-center shadow-sm">
+                    <span class="font-medium text-gray-500">Humidity</span>
+                    <span id="humidity-value" class="font-bold text-lg text-blue-600">--%</span>
+                </div>
+                <!-- Feels Like -->
+                <div class="bg-gray-50 p-4 rounded-lg flex justify-between items-center shadow-sm">
+                    <span class="font-medium text-gray-500">Feels Like</span>
+                    <span id="feelslike-value" class="font-bold text-lg text-red-500">--°C</span>
+                </div>
+                <!-- Wind Speed -->
+                <div class="bg-gray-50 p-4 rounded-lg flex justify-between items-center shadow-sm">
+                    <span class="font-medium text-gray-500">Wind Speed</span>
+                    <span id="windspeed-value" class="font-bold text-lg text-green-600">-- kph</span>
+                </div>
+                <!-- Air Quality Index (AQI) -->
+                <div class="bg-gray-50 p-4 rounded-lg flex justify-between items-center shadow-sm">
+                    <span class="font-medium text-gray-500">Air Quality</span>
+                    <span id="aqi-value" class="font-bold text-lg text-purple-600">--</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Footer for Boilerplate -->
+        <p class="text-xs text-center text-gray-400 mt-8">
+            <span id="user-status">Initializing...</span> | App ID: <span id="app-id-display"></span>
+        </p>
+
+    </div>
+
+    <!-- Firebase SDK Imports -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global variables provided by the Canvas environment
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db = null;
+        let auth = null;
+        let userId = null;
+
+        document.getElementById('app-id-display').textContent = appId;
+        const userStatusElement = document.getElementById('user-status');
+        const messageBox = document.getElementById('message-box');
+        
+        // --- Firebase Initialization and Authentication (MANDATORY BOILERPLATE) ---
+        async function initializeFirebase() {
+            if (!firebaseConfig) {
+                userStatusElement.textContent = "Firebase Config Missing";
+                console.error("Firebase configuration is missing.");
+                return;
+            }
+
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                setLogLevel('Debug'); // Enable detailed Firestore logging
+
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                
+                userId = auth.currentUser?.uid || crypto.randomUUID();
+                userStatusElement.textContent = `User ID: ${userId.substring(0, 8)}...`;
+                console.log("Firebase initialized and user signed in:", userId);
+
+            } catch (error) {
+                userStatusElement.textContent = "Auth Failed";
+                console.error("Firebase Auth Error:", error);
+            }
+        }
+
+        // --- Weather API Logic ---
+
+        const API_KEY = "255131616bc04777a30140444251811";
+        const BASE_URL = "http://api.weatherapi.com/v1/current.json";
+        const searchButton = document.getElementById('search-btn');
+        const cityInput = document.getElementById('city-input');
+
+        // Elements to update
+        const locationNameEl = document.getElementById('location-name');
+        const localTimeEl = document.getElementById('local-time');
+        const conditionIconEl = document.getElementById('condition-icon');
+        const temperatureEl = document.getElementById('temperature');
+        const conditionTextEl = document.getElementById('condition-text');
+        const humidityValueEl = document.getElementById('humidity-value');
+        const feelslikeValueEl = document.getElementById('feelslike-value');
+        const windspeedValueEl = document.getElementById('windspeed-value');
+        const aqiValueEl = document.getElementById('aqi-value');
+        const resultsContainer = document.getElementById('weather-results');
+        
+        // AQI Index Mapping (for better display)
+        const aqiMap = {
+            1: "Good",
+            2: "Moderate",
+            3: "Unhealthy for Sensitive Group",
+            4: "Unhealthy",
+            5: "Very Unhealthy",
+            6: "Hazardous"
+        };
+
+
+        async function fetchWeather(city) {
+            if (!city) {
+                showMessage("Please enter a city name.", "bg-red-100 text-red-800");
+                return;
+            }
+
+            const url = `${BASE_URL}?key=${API_KEY}&q=${encodeURIComponent(city)}&aqi=yes`;
+
+            showMessage("Loading...", "bg-blue-100 text-blue-800");
+            resultsContainer.classList.add('hidden');
+            
+            try {
+                const response = await fetch(url);
+                const data = await response.json();
+
+                if (data.error) {
+                    throw new Error(data.error.message || `Could not find weather for ${city}.`);
+                }
+
+                updateWeatherUI(data);
+                hideMessage();
+
+            } catch (error) {
+                console.error("Fetch Error:", error);
+                showMessage(error.message || "Failed to fetch weather data. Please check the city name and try again.", "bg-red-100 text-red-800");
+                resultsContainer.classList.add('hidden');
+            }
+        }
+
+        function updateWeatherUI(data) {
+            const current = data.current;
+            const location = data.location;
+            
+            // Location and Time
+            locationNameEl.textContent = `${location.name}, ${location.country}`;
+            localTimeEl.textContent = `Local Time: ${location.localtime}`;
+
+            // Temperature and Condition
+            temperatureEl.textContent = `${Math.round(current.temp_c)}°C`;
+            conditionIconEl.src = current.condition.icon;
+            conditionIconEl.alt = current.condition.text;
+            conditionTextEl.textContent = current.condition.text;
+
+            // Details Grid
+            humidityValueEl.textContent = `${current.humidity}%`;
+            feelslikeValueEl.textContent = `${Math.round(current.feelslike_c)}°C`;
+            windspeedValueEl.textContent = `${current.wind_kph} kph`;
+            
+            // AQI
+            const aqiCode = current.air_quality ? current.air_quality["us-epa-index"] : null;
+            const aqiText = aqiCode ? aqiMap[aqiCode] || 'N/A' : 'N/A';
+            aqiValueEl.textContent = aqiText;
+
+
+            resultsContainer.classList.remove('hidden');
+        }
+
+        function showMessage(text, className) {
+            messageBox.textContent = text;
+            messageBox.className = `text-center p-4 rounded-lg mb-6 ${className}`;
+            messageBox.classList.remove('hidden');
+        }
+
+        function hideMessage() {
+            messageBox.classList.add('hidden');
+        }
+
+        // --- Event Listeners and Initial Load ---
+        searchButton.addEventListener('click', () => {
+            const city = cityInput.value.trim();
+            fetchWeather(city);
+        });
+
+        // Initialize App on load
+        window.onload = () => {
+            initializeFirebase();
+            showMessage("Enter a city name and hit search to see the weather.", "bg-yellow-100 text-yellow-800");
+        };
+
+    </script>
+</body>
+</html>
